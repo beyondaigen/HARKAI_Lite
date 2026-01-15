@@ -11,7 +11,7 @@ app = FastAPI(title="HARK AI Lite Backend")
 # CORS setup
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # For development; restrict in production and test
+    allow_origins=["*"],  # For development; and restrict in production and test
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
