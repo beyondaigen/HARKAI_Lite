@@ -1,0 +1,160 @@
+Let’s create an application called HARK AI Lite, an AI-powered transcription and translation tool.
+It supports audio in any language, with output generated in English.
+
+HARK AI Lite processes audio files to produce accurate multi-speaker transcripts in JSON format, including word-level timestamps, speaker diarization, and basic linguistic attributes such as language, locale, and accent.
+
+The tool is designed for speed, reliability, and ease of use, and is a lightweight, focused version of HARK AI, ideal for high-volume audio processing.
+
+The tone is professional, modern, and client-friendly, perfect for a website or marketing material.
+
+
+Json Output Expected: 
+{
+    "audio_name": "0f8ec6061e72d21d9cda1b7d4f62929e#t=7692112,7696785",
+    "utterances": [
+        {
+            "speaker": "speaker_01",
+            "start_time": "0.00",
+            "end_time": "1.81",
+            "transcript": "I mean, I'm still looking for Alan Williams.",
+            "non_speech_events": [
+                {
+                    "emotion": "neutral"
+                }
+            ],
+            "Language_Attributes": [
+                {
+                    "Language": "english",
+                    "Locale": "en_us",
+                    "Accent": "american"
+                }
+            ]
+        },
+        {
+            "speaker": "speaker_01",
+            "start_time": "1.83",
+            "end_time": "4.67",
+            "transcript": "That's the only thing (cough) that's continuous in this year.",
+            "non_speech_events": [
+                {
+                    "emotion": "angry"
+                }
+            ],
+            "Language_Attributes": [
+                {
+                    "Language": "english",
+                    "Locale": "en_us",
+                    "Accent": "american"
+                }
+            ]
+        }
+    ]
+}
+
+
+model_alpha_api_key=AIzaSyBtLplbwv4d2A7ul6AeZgmzzFdtUkhO1pU
+
+def model_alpha_translate(chunk):
+    print("model_alpha_translate Started ")
+    import time
+    model_alpha_full=gemini-2.5-flash
+    # Helper function to get MIME type from file extension
+    def get_mime_type(file_path):
+        ext = os.path.splitext(file_path)[1].lower()
+        mime_types = {
+            # Audio
+            '.mp3': 'audio/mpeg',
+            '.wav': 'audio/wav',
+            '.flac': 'audio/flac',
+            '.aac': 'audio/aac',
+            '.ogg': 'audio/ogg',
+            '.m4a': 'audio/mp4',
+        }
+        return mime_types.get(ext, 'audio/mpeg')  # Default to audio/mpeg
+    
+    # Check file size (20 MB = 20 * 1024 * 1024 bytes)
+    MAX_INLINE_SIZE = 20 * 1024 * 1024  # 20 MB
+    file_size = os.path.getsize(chunk)
+    use_inline_data = file_size < MAX_INLINE_SIZE
+    
+    if use_inline_data:
+        print(f"File size ({file_size / (1024*1024):.2f} MB) is less than 20 MB, using inline data")
+    else:
+        print(f"File size ({file_size / (1024*1024):.2f} MB) is >= 20 MB, using file upload")
+    
+    maxretrys = 3
+    for retry in range(maxretrys):
+        try:
+            prompt = Prompts.MODEL_ALPHA_TRANSLATION.strip()
+            model = model_alpha_full
+
+            generate_content_config = types.GenerateContentConfig(
+                safety_settings=Prompts.PERMISSIVE_SAFETY_SETTINGS
+            )
+
+            if use_inline_data:
+                # Read file and use inline data
+                with open(chunk, 'rb') as f:
+                    file_bytes = f.read()
+                
+                mime_type = get_mime_type(chunk)
+                
+                # Create content with inline data
+                contents = [
+                    types.Content(
+                        role="user",
+                        parts=[
+                            types.Part.from_text(text=prompt),
+                            types.Part(inline_data=types.Blob(data=file_bytes, mime_type=mime_type)),
+                        ],
+                    )
+                ]
+                
+                time.sleep(1)  # Small delay before API call
+                response = client.models.generate_content(
+                    model=model,
+                    contents=contents,
+                    config=generate_content_config,
+                )
+            else:
+                # Upload as file-like object (original method)
+                uploaded_file = client.files.upload(file=chunk)
+
+                # Wait for processing with timeout (max 30 minutes = 360 iterations)
+                max_wait_iterations = max_upload_wait_iterations
+                wait_count = 0
+                while uploaded_file.state.name == 'PROCESSING':
+                    if wait_count >= max_wait_iterations:
+                        raise Exception(f"File processing timeout after {max_wait_iterations * 5} seconds")
+                    print(f"File is still processing... waiting 5 seconds... (attempt {wait_count + 1}/{max_wait_iterations})")
+                    time.sleep(5) # Wait for 5 seconds before checking again
+                    uploaded_file = client.files.get(name=uploaded_file.name)
+                    wait_count += 1
+                
+                # Check for error states
+                if uploaded_file.state.name in ['FAILED', 'ERROR', 'CANCELLED']:
+                    raise Exception(f"File processing failed with state: {uploaded_file.state.name}")
+                
+                time.sleep(5)
+                response = client.models.generate_content(
+                    model=model,
+                    contents=(prompt,uploaded_file),
+                    config=generate_content_config,
+                ) # ⚠️ Swapped to use the model object
+            
+            print("Translation Response received from model.")
+            
+            transcription = response.text
+            print("model_alpha_translate Completed")
+            count_tokens(response)
+            return transcription
+        except Exception as e:
+            if retry < maxretrys - 1:
+                # Wait longer on each subsequent attempt: 2s, 4s, 8s, 16s...
+                wait_time = 2 ** (retry + 1)
+                print(f"Server overloaded (503). Retrying in {wait_time}s... (Attempt {retry + 1}/{maxretrys})")
+                time.sleep(wait_time)
+                print(f"An error occurred: {e}")
+            else:
+                print(f"An error occurred: {e}")
+                return None
